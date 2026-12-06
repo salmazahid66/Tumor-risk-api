@@ -4,7 +4,7 @@ An end-to-end machine learning project: a scikit-learn model trained on the Wisc
 
 > Educational demo only. Not a medical device and not for diagnosis.
 
-<!-- Add a screenshot or GIF here: ![demo](docs/demo.png) -->
+![Tumor risk predictor web UI showing a high-risk prediction](docs/demo-malignant.png)
 
 ## Features
 
