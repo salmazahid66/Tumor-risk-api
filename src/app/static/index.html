@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tumor Risk Predictor</title>
+<style>
+  :root {
+    --bg:#f2f5f6; --panel:#ffffff; --ink:#142a33; --muted:#5b6f78; --line:#d5dfe3;
+    --accent:#0f766e; --low:#2f7d4f; --mod:#b7791f; --high:#b42318;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1b20; --panel:#16262d; --ink:#e6eef1; --muted:#93a8b1; --line:#2a3f48;
+            --accent:#4fd1c5; --low:#68d391; --mod:#f6ad55; --high:#fc8181; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:16px/1.55 Georgia, "Times New Roman", serif; }
+  main { max-width:960px; margin:0 auto; padding:2rem 1.25rem 4rem; }
+  h1 { font-size:2rem; margin:0 0 .25rem; letter-spacing:-.01em; }
+  h2 { font-size:1.1rem; margin:0 0 .75rem; }
+  p.lead { color:var(--muted); margin:0 0 1.5rem; max-width:62ch; }
+  .grid { display:grid; grid-template-columns:1.3fr 1fr; gap:1.25rem; }
+  @media (max-width:760px){ .grid { grid-template-columns:1fr; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:1.25rem; }
+  .fields { display:grid; grid-template-columns:1fr 1fr; gap:.75rem 1rem; }
+  label { display:flex; flex-direction:column; font:.85rem system-ui, sans-serif; color:var(--muted); gap:.2rem; }
+  input { font:1rem system-ui, sans-serif; padding:.45rem .55rem; border:1px solid var(--line);
+          border-radius:4px; background:var(--bg); color:var(--ink); }
+  input:focus-visible, button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .row { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:1rem; }
+  button { font:600 .95rem system-ui, sans-serif; padding:.55rem 1rem; border-radius:4px; cursor:pointer;
+           border:1px solid var(--accent); background:var(--accent); color:#fff; }
+  @media (prefers-color-scheme: dark){ button { color:#0f1b20; } }
+  button.ghost { background:transparent; color:var(--accent); }
+  .result { text-align:left; }
+  .big { font-size:2.6rem; line-height:1.1; margin:.25rem 0; font-variant-numeric:tabular-nums; }
+  .bar { height:10px; background:var(--line); border-radius:5px; overflow:hidden; margin:.5rem 0 1rem; }
+  .bar > i { display:block; height:100%; width:0; background:var(--accent); transition:width .4s; }
+  .low{color:var(--low)} .moderate{color:var(--mod)} .high{color:var(--high)}
+  .muted { color:var(--muted); font:.85rem system-ui, sans-serif; }
+  .err { color:var(--high); font:.9rem system-ui, sans-serif; margin-top:.75rem; }
+  table { width:100%; border-collapse:collapse; font:.9rem system-ui, sans-serif; }
+  td { padding:.3rem 0; border-bottom:1px solid var(--line); }
+  td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+  .imp { display:grid; grid-template-columns:9.5rem 1fr; gap:.4rem .6rem; align-items:center;
+         font:.8rem system-ui, sans-serif; margin-top:.5rem; }
+  .imp i { display:block; height:8px; background:var(--accent); border-radius:4px; }
+  .notice { margin-top:1.5rem; font:.85rem system-ui, sans-serif; color:var(--muted); border-left:3px solid var(--mod); padding-left:.75rem; }
+  .stack { display:flex; flex-direction:column; gap:1.25rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tumor risk predictor</h1>
+  <p class="lead">Enter mean cell-nucleus measurements from a fine needle aspirate and get the model's estimate that the sample is malignant.</p>
+
+  <div class="grid">
+    <section>
+      <h2>Measurements</h2>
+      <form id="form" class="fields" autocomplete="off"></form>
+      <div class="row">
+        <button id="predict" type="button">Predict risk</button>
+        <button class="ghost" id="ex-b" type="button">Load typical benign</button>
+        <button class="ghost" id="ex-m" type="button">Load typical malignant</button>
+      </div>
+      <div id="error" class="err" role="alert"></div>
+    </section>
+
+    <div class="stack">
+      <section class="result" aria-live="polite">
+        <h2>Result</h2>
+        <div id="empty" class="muted">Fill in the measurements or load an example, then select Predict risk.</div>
+        <div id="out" hidden>
+          <div class="big" id="prob"></div>
+          <div class="bar"><i id="barfill"></i></div>
+          <div>Prediction: <strong id="label"></strong></div>
+          <div>Risk level: <strong id="risk"></strong></div>
+        </div>
+      </section>
+      <section>
+        <h2>About the model</h2>
+        <table id="metrics"></table>
+        <div id="imp" class="imp"></div>
+      </section>
+    </div>
+  </div>
+  <p class="notice">Educational demo trained on the public Wisconsin Diagnostic Breast Cancer dataset. It is not a medical device and must not be used for diagnosis.</p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const pretty = (s) => s.replace(/_/g, " ").replace(/^mean /, "Mean ");
+let meta;
+
+async function init() {
+  meta = await (await fetch("/meta")).json();
+  $("form").innerHTML = meta.features.map(f =>
+    `<label>${pretty(f.name)}<input type="number" step="any" name="${f.name}" min="0"
+      placeholder="${f.min.toFixed(2)} to ${f.max.toFixed(2)}" required></label>`).join("");
+  const m = meta.test_metrics;
+  $("metrics").innerHTML = [
+    ["Model", meta.model.replace(/_/g, " ")], ["ROC AUC (held-out test)", m.roc_auc],
+    ["Accuracy", m.accuracy], ["Recall (malignant)", m.recall], ["Precision", m.precision],
+  ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+  const top = meta.feature_importance.slice(0, 5), max = Math.max(...top.map(t => t.importance), 1e-9);
+  $("imp").innerHTML = `<div class="muted" style="grid-column:1/-1">Most influential features</div>` +
+    top.map(t => `<span>${pretty(t.feature)}</span><i style="width:${Math.max(4, 100 * t.importance / max)}%"></i>`).join("");
+}
+
+function fill(values) {
+  for (const [k, v] of Object.entries(values)) $("form").elements[k].value = v;
+  $("error").textContent = "";
+}
+
+async function predict() {
+  const body = {};
+  for (const el of $("form").elements) {
+    if (!el.name) continue;
+    if (el.value === "") { $("error").textContent = `Enter a value for ${pretty(el.name)}.`; return; }
+    body[el.name] = parseFloat(el.value);
+  }
+  $("error").textContent = "";
+  const r = await fetch("/predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) {
+    const d = await r.json();
+    const first = Array.isArray(d.detail) ? d.detail[0] : null;
+    $("error").textContent = first ? `${pretty(first.loc[1])}: ${first.msg}` : "Prediction failed. Try again.";
+    return;
+  }
+  const d = await r.json();
+  $("empty").hidden = true; $("out").hidden = false;
+  $("prob").textContent = (d.probability_malignant * 100).toFixed(1) + "% malignant";
+  $("barfill").style.width = (d.probability_malignant * 100) + "%";
+  $("label").textContent = d.label;
+  $("risk").textContent = d.risk_level; $("risk").className = d.risk_level;
+}
+
+$("predict").onclick = predict;
+$("ex-b").onclick = () => fill(meta.examples.typical_benign);
+$("ex-m").onclick = () => fill(meta.examples.typical_malignant);
+init();
+</script>
+</body>
+</html>
